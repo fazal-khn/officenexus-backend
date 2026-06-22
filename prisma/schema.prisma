@@ -1,0 +1,520 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// USERS & AUTH
+// ─────────────────────────────────────────────
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  emailVerified     Boolean   @default(false)
+  name              String
+  avatar            String?
+  passwordHash      String?
+  role              Role      @default(USER)
+  storageUsed       BigInt    @default(0)
+  storageQuota      BigInt    @default(5368709120) // 5GB default
+  preferences       Json      @default("{}")
+  twoFactorEnabled  Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  lastLoginAt       DateTime?
+
+  // Relations
+  sessions          Session[]
+  oauthAccounts     OAuthAccount[]
+  twoFactorSecret   TwoFactorSecret?
+  passwordResets    PasswordReset[]
+  emailVerifications EmailVerification[]
+  files             File[]
+  folders           Folder[]
+  documents         Document[]
+  spreadsheets      Spreadsheet[]
+  presentations     Presentation[]
+  comments          Comment[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  sharedFiles       FileShare[]         @relation("SharedBy")
+  receivedShares    FileShare[]         @relation("SharedWith")
+  subscription      Subscription?
+  workspaceMembers  WorkspaceMember[]
+
+  @@map("users")
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  userId       String
+  token        String   @unique
+  refreshToken String   @unique
+  expiresAt    DateTime
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model OAuthAccount {
+  id           String @id @default(uuid())
+  userId       String
+  provider     String // google | microsoft
+  providerAccountId String
+  accessToken  String?
+  refreshToken String?
+  expiresAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("oauth_accounts")
+}
+
+model TwoFactorSecret {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  secret    String
+  backupCodes String[]
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("two_factor_secrets")
+}
+
+model PasswordReset {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("password_resets")
+}
+
+model EmailVerification {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("email_verifications")
+}
+
+// ─────────────────────────────────────────────
+// FILE MANAGEMENT
+// ─────────────────────────────────────────────
+
+model File {
+  id          String   @id @default(uuid())
+  name        String
+  type        FileType
+  mimeType    String?
+  size        BigInt   @default(0)
+  path        String?  // storage path
+  url         String?  // public URL
+  folderId    String?
+  ownerId     String
+  isStarred   Boolean  @default(false)
+  isTrashed   Boolean  @default(false)
+  trashedAt   DateTime?
+  documentId  String?  @unique
+  spreadsheetId String? @unique
+  presentationId String? @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  lastOpenedAt DateTime?
+
+  owner    User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  folder   Folder?   @relation(fields: [folderId], references: [id])
+  shares   FileShare[]
+  versions FileVersion[]
+
+  @@map("files")
+}
+
+model FileVersion {
+  id        String   @id @default(uuid())
+  fileId    String
+  version   Int
+  path      String
+  size      BigInt
+  createdBy String
+  createdAt DateTime @default(now())
+  comment   String?
+
+  file File @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@map("file_versions")
+}
+
+model Folder {
+  id        String   @id @default(uuid())
+  name      String
+  parentId  String?
+  ownerId   String
+  isStarred Boolean  @default(false)
+  isTrashed Boolean  @default(false)
+  trashedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner    User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  parent   Folder?  @relation("FolderChildren", fields: [parentId], references: [id])
+  children Folder[] @relation("FolderChildren")
+  files    File[]
+
+  @@map("folders")
+}
+
+model FileShare {
+  id          String      @id @default(uuid())
+  fileId      String
+  sharedById  String
+  sharedWithId String?    // null = public link
+  permission  Permission  @default(VIEW)
+  link        String?     @unique
+  expiresAt   DateTime?
+  createdAt   DateTime    @default(now())
+
+  file       File @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  sharedBy   User @relation("SharedBy", fields: [sharedById], references: [id])
+  sharedWith User? @relation("SharedWith", fields: [sharedWithId], references: [id])
+
+  @@map("file_shares")
+}
+
+// ─────────────────────────────────────────────
+// DOCUMENTS
+// ─────────────────────────────────────────────
+
+model Document {
+  id          String   @id @default(uuid())
+  title       String   @default("Untitled Document")
+  content     Json     @default("{}") // TipTap JSON
+  ownerId     String
+  wordCount   Int      @default(0)
+  isLocked    Boolean  @default(false)
+  lockedBy    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner        User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  versions     DocumentVersion[]
+  comments     Comment[]         @relation("DocumentComments")
+  collaborators DocumentCollaborator[]
+
+  @@map("documents")
+}
+
+model DocumentVersion {
+  id         String   @id @default(uuid())
+  documentId String
+  content    Json
+  version    Int
+  createdBy  String
+  createdAt  DateTime @default(now())
+  label      String?
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@map("document_versions")
+}
+
+model DocumentCollaborator {
+  id         String     @id @default(uuid())
+  documentId String
+  userId     String
+  permission Permission @default(EDIT)
+  addedAt    DateTime   @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, userId])
+  @@map("document_collaborators")
+}
+
+// ─────────────────────────────────────────────
+// SPREADSHEETS
+// ─────────────────────────────────────────────
+
+model Spreadsheet {
+  id        String   @id @default(uuid())
+  title     String   @default("Untitled Spreadsheet")
+  ownerId   String
+  isLocked  Boolean  @default(false)
+  lockedBy  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner    User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  sheets   SpreadsheetSheet[]
+  versions SpreadsheetVersion[]
+  comments Comment[]             @relation("SpreadsheetComments")
+
+  @@map("spreadsheets")
+}
+
+model SpreadsheetSheet {
+  id            String   @id @default(uuid())
+  spreadsheetId String
+  name          String   @default("Sheet1")
+  index         Int      @default(0)
+  data          Json     @default("{}") // cell data
+  columnWidths  Json     @default("{}")
+  rowHeights    Json     @default("{}")
+  frozenRows    Int      @default(0)
+  frozenCols    Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  spreadsheet Spreadsheet @relation(fields: [spreadsheetId], references: [id], onDelete: Cascade)
+
+  @@map("spreadsheet_sheets")
+}
+
+model SpreadsheetVersion {
+  id            String   @id @default(uuid())
+  spreadsheetId String
+  sheetsData    Json
+  version       Int
+  createdBy     String
+  createdAt     DateTime @default(now())
+  label         String?
+
+  spreadsheet Spreadsheet @relation(fields: [spreadsheetId], references: [id], onDelete: Cascade)
+
+  @@map("spreadsheet_versions")
+}
+
+// ─────────────────────────────────────────────
+// PRESENTATIONS
+// ─────────────────────────────────────────────
+
+model Presentation {
+  id        String   @id @default(uuid())
+  title     String   @default("Untitled Presentation")
+  ownerId   String
+  theme     String   @default("default")
+  isLocked  Boolean  @default(false)
+  lockedBy  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner    User                   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  slides   Slide[]
+  versions PresentationVersion[]
+  comments Comment[]              @relation("PresentationComments")
+
+  @@map("presentations")
+}
+
+model Slide {
+  id             String   @id @default(uuid())
+  presentationId String
+  index          Int
+  elements       Json     @default("[]") // slide elements
+  background     Json     @default("{}")
+  notes          String?
+  transition     Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  presentation Presentation @relation(fields: [presentationId], references: [id], onDelete: Cascade)
+
+  @@map("slides")
+}
+
+model PresentationVersion {
+  id             String   @id @default(uuid())
+  presentationId String
+  slidesData     Json
+  version        Int
+  createdBy      String
+  createdAt      DateTime @default(now())
+  label          String?
+
+  presentation Presentation @relation(fields: [presentationId], references: [id], onDelete: Cascade)
+
+  @@map("presentation_versions")
+}
+
+// ─────────────────────────────────────────────
+// COLLABORATION
+// ─────────────────────────────────────────────
+
+model Comment {
+  id             String       @id @default(uuid())
+  authorId       String
+  content        String
+  documentId     String?
+  spreadsheetId  String?
+  presentationId String?
+  parentId       String?
+  resolved       Boolean      @default(false)
+  position       Json?        // anchor position in document
+  mentions       String[]     // user IDs mentioned
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  author       User          @relation(fields: [authorId], references: [id])
+  document     Document?     @relation("DocumentComments", fields: [documentId], references: [id])
+  spreadsheet  Spreadsheet?  @relation("SpreadsheetComments", fields: [spreadsheetId], references: [id])
+  presentation Presentation? @relation("PresentationComments", fields: [presentationId], references: [id])
+  replies      Comment[]     @relation("CommentReplies")
+  parent       Comment?      @relation("CommentReplies", fields: [parentId], references: [id])
+
+  @@map("comments")
+}
+
+// ─────────────────────────────────────────────
+// ADMIN & SYSTEM
+// ─────────────────────────────────────────────
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  link      String?
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  action    String
+  resource  String
+  resourceId String?
+  metadata  Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
+
+model Subscription {
+  id         String           @id @default(uuid())
+  userId     String           @unique
+  plan       Plan             @default(FREE)
+  status     SubscriptionStatus @default(ACTIVE)
+  storageLimit BigInt         @default(5368709120) // 5GB
+  startedAt  DateTime         @default(now())
+  expiresAt  DateTime?
+  canceledAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+model Workspace {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  ownerId     String
+  avatar      String?
+  settings    Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members WorkspaceMember[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          String    @id @default(uuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(MEMBER)
+  joinedAt    DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@map("workspace_members")
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum Role {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum FileType {
+  DOCUMENT
+  SPREADSHEET
+  PRESENTATION
+  IMAGE
+  PDF
+  OTHER
+}
+
+enum Permission {
+  VIEW
+  COMMENT
+  EDIT
+  OWNER
+}
+
+enum Plan {
+  FREE
+  PRO
+  BUSINESS
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELED
+  EXPIRED
+  TRIAL
+}
+
+enum NotificationType {
+  SHARE
+  COMMENT
+  MENTION
+  SYSTEM
+  COLLABORATION
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
